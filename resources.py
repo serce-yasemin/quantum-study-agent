@@ -14,6 +14,8 @@ import os
 from datetime import date
 from urllib.parse import urlparse
 
+from concurrent.futures import ThreadPoolExecutor
+
 import httpx
 
 # Nielsen & Chuang, "Quantum Computation and Quantum Information",
@@ -115,7 +117,7 @@ def is_trusted(url: str) -> bool:
     return any(host == d or host.endswith("." + d) for d in TRUSTED_DOMAINS)
 
 
-def url_works(url: str, timeout: float = 8.0) -> bool:
+def url_works(url: str, timeout: float = 6.0) -> bool:
     """Open the link ourselves: it counts only if the page really loads."""
     try:
         with httpx.Client(follow_redirects=True, timeout=timeout,
@@ -149,12 +151,17 @@ def find_web_resources(concept_title: str, weak_point: str | None,
     if not tavily_available():
         return []
     query = f"{concept_title} {weak_point or ''} quantum computing explanation for beginners"
+    candidates = [r for r in search_web(query.strip()) if is_trusted(r.get("url", ""))]
+    # Open all candidate links at the same time: one slow site no longer
+    # makes the learner wait for every other check after it. The search
+    # order (best match first) is kept when picking the links that loaded.
+    with ThreadPoolExecutor(max_workers=max(1, len(candidates))) as pool:
+        works = list(pool.map(lambda r: url_works(r["url"]), candidates))
     checked = []
-    for result in search_web(query.strip()):
-        url = result.get("url", "")
-        if not is_trusted(url) or not url_works(url):
+    for result, ok in zip(candidates, works):
+        if not ok:
             continue
-        checked.append({"title": result.get("title") or url, "url": url,
+        checked.append({"title": result.get("title") or result["url"], "url": result["url"],
                         "snippet": (result.get("content") or "")[:300],
                         "checked_on": date.today().isoformat()})
         if len(checked) >= keep:
