@@ -657,6 +657,10 @@ def call(fn, *args, label: str = "Nemotron is thinking…"):
             return fn(*args)
     except Exception as exc:
         st.error(friendly_error(exc))
+        with st.expander("Technical details"):
+            # The provider's own words, so a problem can be diagnosed from a
+            # screenshot (no keys are part of these messages).
+            st.code(f"{type(exc).__name__}: {str(exc)[:400]}", wrap_lines=True)
         st.stop()
 
 
