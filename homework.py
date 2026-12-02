@@ -19,6 +19,19 @@ import tutor
 
 def create(profile: dict, concept: str, title: str, material: str,
            weak_point: str | None) -> dict:
+    return add(profile, build(concept, title, material, weak_point))
+
+
+def add(profile: dict, record: dict) -> dict:
+    """Store a built assignment in the profile and give it its number."""
+    record = dict(record, id=len(profile.setdefault("assignments", [])) + 1)
+    profile["assignments"].append(record)
+    return record
+
+
+def build(concept: str, title: str, material: str, weak_point: str | None) -> dict:
+    """Search, check links and let the model write the assignment - without
+    touching the profile, so it can run in a background thread."""
     books = resources.book_options(concept)
     web_status = "ok"
     try:
@@ -29,8 +42,7 @@ def create(profile: dict, concept: str, title: str, material: str,
         links, web_status = [], f"web search failed: {exc}"
 
     picked = tutor.make_assignment(material, title, weak_point, books, links)
-    record = {
-        "id": len(profile.setdefault("assignments", [])) + 1,
+    return {
         "concept": concept,
         "created": date.today().isoformat(),
         "weak_point": weak_point,
@@ -41,8 +53,6 @@ def create(profile: dict, concept: str, title: str, material: str,
         "status": "open",            # open -> done (after the check questions)
         "web_search": web_status,
     }
-    profile["assignments"].append(record)
-    return record
 
 
 def open_assignments(profile: dict) -> list[dict]:

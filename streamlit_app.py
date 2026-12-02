@@ -1049,15 +1049,49 @@ def run_action(action: str, data: dict) -> None:
         make_homework()
 
 
-def make_homework() -> None:
-    if not use_call():
-        ss.homework, ss.homework_error = {}, LIMIT_TEXT
+def homework_key() -> tuple:
+    return (ss.concept, ss.session_weak, len(ss.asked))
+
+
+def prefetch_homework() -> None:
+    """Start writing the homework while the learner reads the 'Session
+    finished' page: search, link checks and the model take ~20-25 s, and most
+    of that is over by the time "Done for today" is pressed. The thread only
+    builds the assignment; it is stored in the profile only if the learner
+    asks for it. One per finished session."""
+    if (ss.get("hw_prefetch") or {}).get("key") == homework_key():
         return
+    if not use_call():
+        return                      # today's limit: the normal call will say so
+    args = (ss.concept, concept_title(ss.concept), ss.material, ss.session_weak)
+    box: dict = {}
+
+    def work() -> None:
+        try:
+            box["record"] = homework.build(*args)
+        except Exception as exc:               # fall back to a normal call later
+            box["error"] = exc
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    ss.hw_prefetch = {"thread": thread, "box": box, "key": homework_key()}
+
+
+def make_homework() -> None:
+    ready = ss.pop("hw_prefetch", None)
     try:
         with st.spinner("Preparing your homework (checking every link)…"):
-            ss.homework = homework.create(ss.profile, ss.concept,
-                                          concept_title(ss.concept),
-                                          ss.material, ss.session_weak)
+            record = None
+            if ready and ready["key"] == homework_key():
+                ready["thread"].join()             # usually finished already
+                record = ready["box"].get("record")
+            if record is None:
+                if not use_call():
+                    ss.homework, ss.homework_error = {}, LIMIT_TEXT
+                    return
+                record = homework.build(ss.concept, concept_title(ss.concept),
+                                        ss.material, ss.session_weak)
+            ss.homework = homework.add(ss.profile, record)
     except Exception as exc:
         ss.homework = {}
         ss.homework_error = friendly_error(exc)
@@ -1389,8 +1423,10 @@ with tab_study:
             st.info(ss.end_reason)
             if ss.get("homework") is None:
                 # The learner chooses: another short round now, or stop and get
-                # homework. Homework is made only once they stop, so continuing
-                # does not pile up assignments (or API calls).
+                # homework. Homework is stored only once they stop, so continuing
+                # does not pile up assignments; it is written in the background
+                # from here, so the button has little left to wait for.
+                prefetch_homework()
                 just_mastered = (not ss.was_mastered and
                                  concept_record()["level"] >= profile_store.MAX_LEVEL)
                 if just_mastered and ss.concept in curriculum.BY_ID:
